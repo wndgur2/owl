@@ -61,12 +61,13 @@ import dev.owl.app.R
 import dev.owl.app.model.RetentionPolicy
 import dev.owl.app.model.ThemeMode
 import dev.owl.app.ui.components.BackTopBar
+import dev.owl.app.ui.components.LocationPermissionGuide
 import dev.owl.app.ui.components.OwlDivider
 import dev.owl.app.ui.components.OwlListRow
 import dev.owl.app.ui.components.OwlPermissions
 import dev.owl.app.ui.components.SectionTitle
 import dev.owl.app.ui.components.rememberOwlFormats
-import dev.owl.app.ui.components.rememberPermissionRequest
+import dev.owl.app.ui.components.rememberLocationPermissionFlow
 import dev.owl.app.ui.components.today
 import dev.owl.app.ui.theme.OwlTheme
 
@@ -92,27 +93,11 @@ fun SettingsScreen(
     var choosingExport by rememberSaveable { mutableStateOf(false) }
     var includeAppUsage by rememberSaveable { mutableStateOf(false) }
 
-    // Switch turned on without location permission: once the dialog (or the settings page) closes,
-    // finish what the switch asked for and go on to the page that offers "항상 허용".
-    var enabling by rememberSaveable { mutableStateOf(false) }
-    val request = rememberPermissionRequest { resumes++ }
-    val askBackground = { request(arrayOf(OwlPermissions.BACKGROUND_LOCATION)) }
-    val askLocation = {
-        if (OwlPermissions.hasForegroundLocation(context)) {
-            askBackground()
-        } else {
-            enabling = true
-            request(OwlPermissions.foregroundLocation)
-        }
-    }
-    LaunchedEffect(resumes) {
-        if (!enabling) return@LaunchedEffect
-        enabling = false
-        if (OwlPermissions.hasForegroundLocation(context)) {
-            viewModel.setLocationEnabled(true)
-            if (!OwlPermissions.hasBackgroundLocation(context)) askBackground()
-        }
-    }
+    // Switch turned on without location permission: it turns on once "앱 사용 중" is granted.
+    val locationFlow = rememberLocationPermissionFlow(
+        onForegroundGranted = { viewModel.setLocationEnabled(true) },
+        onChanged = { resumes++ },
+    )
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) viewModel.export(uri, includeAppUsage)
@@ -139,14 +124,14 @@ fun SettingsScreen(
         onToggleLocation = { on ->
             when {
                 !on -> viewModel.setLocationEnabled(false)
-                !OwlPermissions.hasForegroundLocation(context) -> askLocation()
+                !OwlPermissions.hasForegroundLocation(context) -> locationFlow.start()
                 else -> {
                     viewModel.setLocationEnabled(true)
-                    if (!OwlPermissions.hasBackgroundLocation(context)) askBackground()
+                    locationFlow.start()
                 }
             }
         },
-        onAllowLocation = askLocation,
+        onAllowLocation = locationFlow::start,
         onExport = {
             // Left out unless chosen each time (decisions #53). Nothing to choose without records.
             includeAppUsage = false
@@ -157,6 +142,8 @@ fun SettingsScreen(
         onSelectTheme = viewModel::setThemeMode,
         onUnregister = { viewModel.unregister(onUnregistered) },
     )
+
+    LocationPermissionGuide(locationFlow)
 
     if (choosingExport) {
         AlertDialog(

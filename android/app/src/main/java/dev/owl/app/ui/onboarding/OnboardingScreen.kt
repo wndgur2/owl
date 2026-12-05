@@ -65,8 +65,10 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.owl.app.R
 import dev.owl.app.ui.components.HintCard
+import dev.owl.app.ui.components.LocationPermissionGuide
 import dev.owl.app.ui.components.OwlPermissions
 import dev.owl.app.ui.components.PendantIcon
+import dev.owl.app.ui.components.rememberLocationPermissionFlow
 import dev.owl.app.ui.components.rememberPermissionRequest
 import dev.owl.app.ui.components.startSafely
 import dev.owl.app.ui.theme.OwlTheme
@@ -104,6 +106,7 @@ fun OnboardingScreen(viewModel: OnboardingViewModel, onDone: () -> Unit, autoReg
     val permissions = remember(refresh) { PermissionStatus.read(context) }
 
     val request = rememberPermissionRequest { refresh++ }
+    val locationFlow = rememberLocationPermissionFlow(onChanged = { refresh++ })
 
     val chooserLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) viewModel.onAssociationResult(result.data)
@@ -141,15 +144,7 @@ fun OnboardingScreen(viewModel: OnboardingViewModel, onDone: () -> Unit, autoReg
                 )
             }
         },
-        onLocation = {
-            // Android 11+: "항상 허용" must be asked separately, after foreground location; the system
-            // answers that request by opening the app's location settings page.
-            if (!permissions.foregroundLocation) {
-                request(OwlPermissions.foregroundLocation)
-            } else {
-                request(arrayOf(OwlPermissions.BACKGROUND_LOCATION))
-            }
-        },
+        onLocation = locationFlow::start,
         onBattery = {
             context.startSafely(
                 OwlPermissions.batteryOptimizationIntent(context),
@@ -159,6 +154,7 @@ fun OnboardingScreen(viewModel: OnboardingViewModel, onDone: () -> Unit, autoReg
         onLater = { viewModel.finish(onDone) },
         onStart = { viewModel.finish(onDone) },
     )
+    LocationPermissionGuide(locationFlow)
 }
 
 @Composable
