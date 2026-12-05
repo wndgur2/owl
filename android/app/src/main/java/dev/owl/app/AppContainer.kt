@@ -244,6 +244,18 @@ class AppContainer(private val context: Context) {
         }
     }
 
+    /**
+     * A5: start recording once permission exists. [followLocationSetting] only fires when the
+     * setting changes, and the setting is on by default, so a permission granted after the process
+     * started (onboarding, the system settings page) would otherwise wait for the next app start.
+     * MainActivity calls this on every resume; [LocationRecorder.start] is safe to repeat.
+     */
+    fun refreshLocationRecording() {
+        appScope.launch {
+            if (settingsStore.locationEnabled.first() && locationRecorder.hasForegroundPermission()) locationRecorder.start()
+        }
+    }
+
     /** A18: the periodic read exists only while 앱 사용 기록 is on. */
     private fun followAppUsageSetting() {
         appScope.launch {

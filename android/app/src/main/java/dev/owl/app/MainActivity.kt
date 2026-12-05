@@ -38,6 +38,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Also after a permission dialog closes: it pauses the activity but does not stop it. */
+    override fun onResume() {
+        super.onResume()
+        appContainer.refreshLocationRecording()
+    }
+
     /** Back from the background with the same activity (not a new start: that is onCreate). */
     override fun onRestart() {
         super.onRestart()
