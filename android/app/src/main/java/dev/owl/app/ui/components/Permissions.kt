@@ -18,6 +18,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import dev.owl.app.location.LocationRecorder
 
 /** Permission checks for the onboarding checklist and the location switch. The UI never calls BLE itself. */
 object OwlPermissions {
@@ -37,7 +38,8 @@ object OwlPermissions {
             NotificationManagerCompat.from(context).areNotificationsEnabled()
         }
 
-    fun hasForegroundLocation(context: Context): Boolean = granted(context, Manifest.permission.ACCESS_FINE_LOCATION)
+    /** Precise or approximate: either is enough to record and to ask for "항상 허용" ([LocationRecorder] accepts both). */
+    fun hasForegroundLocation(context: Context): Boolean = foregroundLocation.any { granted(context, it) }
 
     fun hasBackgroundLocation(context: Context): Boolean = granted(context, BACKGROUND_LOCATION)
 
