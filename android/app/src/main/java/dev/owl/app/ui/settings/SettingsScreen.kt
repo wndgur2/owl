@@ -249,6 +249,8 @@ fun SettingsContent(
                 // Without this the only way back to the permission is the system settings app.
                 OwlListRow(
                     title = stringResource(R.string.perm_location),
+                    // No icon of its own: line the text up with 장소 기록 above (icon 24dp + gap 16dp).
+                    modifier = Modifier.padding(start = 40.dp),
                     trailing = {
                         FilledTonalButton(onClick = onAllowLocation) {
                             Text(stringResource(if (foregroundLocationGranted) R.string.action_open_settings else R.string.action_allow))
