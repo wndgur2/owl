@@ -1,6 +1,5 @@
 package dev.owl.app.ui.settings
 
-import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +29,7 @@ import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -66,6 +66,7 @@ import dev.owl.app.ui.components.OwlListRow
 import dev.owl.app.ui.components.OwlPermissions
 import dev.owl.app.ui.components.SectionTitle
 import dev.owl.app.ui.components.rememberOwlFormats
+import dev.owl.app.ui.components.rememberPermissionRequest
 import dev.owl.app.ui.components.today
 import dev.owl.app.ui.theme.OwlTheme
 
@@ -86,17 +87,31 @@ fun SettingsScreen(
     // Permission status is re-read whenever we come back (e.g. from the system settings page).
     var resumes by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumes++ }
+    val hasForeground = remember(resumes) { OwlPermissions.hasForegroundLocation(context) }
     val hasBackground = remember(resumes) { OwlPermissions.hasBackgroundLocation(context) }
-    var showBackgroundDialog by rememberSaveable { mutableStateOf(false) }
     var choosingExport by rememberSaveable { mutableStateOf(false) }
     var includeAppUsage by rememberSaveable { mutableStateOf(false) }
 
-    val foregroundLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        if (result.values.any { it }) {
-            viewModel.setLocationEnabled(true)
-            if (!OwlPermissions.hasBackgroundLocation(context)) showBackgroundDialog = true
+    // Switch turned on without location permission: once the dialog (or the settings page) closes,
+    // finish what the switch asked for and go on to the page that offers "항상 허용".
+    var enabling by rememberSaveable { mutableStateOf(false) }
+    val request = rememberPermissionRequest { resumes++ }
+    val askBackground = { request(arrayOf(OwlPermissions.BACKGROUND_LOCATION)) }
+    val askLocation = {
+        if (OwlPermissions.hasForegroundLocation(context)) {
+            askBackground()
+        } else {
+            enabling = true
+            request(OwlPermissions.foregroundLocation)
         }
-        resumes++
+    }
+    LaunchedEffect(resumes) {
+        if (!enabling) return@LaunchedEffect
+        enabling = false
+        if (OwlPermissions.hasForegroundLocation(context)) {
+            viewModel.setLocationEnabled(true)
+            if (!OwlPermissions.hasBackgroundLocation(context)) askBackground()
+        }
     }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -115,6 +130,7 @@ fun SettingsScreen(
 
     SettingsContent(
         state = state,
+        foregroundLocationGranted = hasForeground,
         backgroundLocationGranted = hasBackground,
         snackbar = snackbar,
         onBack = onBack,
@@ -123,13 +139,14 @@ fun SettingsScreen(
         onToggleLocation = { on ->
             when {
                 !on -> viewModel.setLocationEnabled(false)
-                !OwlPermissions.hasForegroundLocation(context) -> foregroundLauncher.launch(OwlPermissions.foregroundLocation)
+                !OwlPermissions.hasForegroundLocation(context) -> askLocation()
                 else -> {
                     viewModel.setLocationEnabled(true)
-                    if (!OwlPermissions.hasBackgroundLocation(context)) showBackgroundDialog = true
+                    if (!OwlPermissions.hasBackgroundLocation(context)) askBackground()
                 }
             }
         },
+        onAllowLocation = askLocation,
         onExport = {
             // Left out unless chosen each time (decisions #53). Nothing to choose without records.
             includeAppUsage = false
@@ -176,38 +193,19 @@ fun SettingsScreen(
             dismissButton = { TextButton(onClick = { choosingExport = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
-
-    if (showBackgroundDialog) {
-        AlertDialog(
-            onDismissRequest = { showBackgroundDialog = false },
-            title = { Text(stringResource(R.string.location_always_title)) },
-            text = { Text(stringResource(R.string.location_always_body)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showBackgroundDialog = false
-                        try {
-                            context.startActivity(OwlPermissions.appDetailsIntent(context))
-                        } catch (_: ActivityNotFoundException) {
-                            // No settings app (very unusual); the subtitle still says what is missing.
-                        }
-                    },
-                ) { Text(stringResource(R.string.action_open_settings)) }
-            },
-            dismissButton = { TextButton(onClick = { showBackgroundDialog = false }) { Text(stringResource(R.string.action_later)) } },
-        )
-    }
 }
 
 @Composable
 fun SettingsContent(
     state: SettingsUiState,
+    foregroundLocationGranted: Boolean,
     backgroundLocationGranted: Boolean,
     snackbar: SnackbarHostState,
     onBack: () -> Unit,
     onOpenRetention: () -> Unit,
     onOpenPlaces: () -> Unit,
     onToggleLocation: (Boolean) -> Unit,
+    onAllowLocation: () -> Unit,
     onExport: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenGuide: () -> Unit,
@@ -247,6 +245,17 @@ fun SettingsContent(
                 modifier = Modifier.toggleable(value = state.locationEnabled, role = Role.Switch, onValueChange = onToggleLocation),
                 trailing = { Switch(checked = state.locationEnabled, onCheckedChange = null) },
             )
+            if (state.locationEnabled && !backgroundLocationGranted) {
+                // Without this the only way back to the permission is the system settings app.
+                OwlListRow(
+                    title = stringResource(R.string.perm_location),
+                    trailing = {
+                        FilledTonalButton(onClick = onAllowLocation) {
+                            Text(stringResource(if (foregroundLocationGranted) R.string.action_open_settings else R.string.action_allow))
+                        }
+                    },
+                )
+            }
             OwlListRow(
                 title = stringResource(R.string.places_title),
                 subtitle = when (val n = state.namedPlaceCount) {
@@ -407,9 +416,10 @@ private fun SettingsPreview() {
                 retention = RetentionPolicy.DAYS_30, locationEnabled = true, registeredName = "Owl-3F2A",
                 fakeDeviceAvailable = true, usingFakeDevice = true, namedPlaceCount = 4, themeMode = ThemeMode.DARK,
             ),
+            foregroundLocationGranted = true,
             backgroundLocationGranted = true,
             snackbar = remember { SnackbarHostState() },
-            onBack = {}, onOpenRetention = {}, onOpenPlaces = {}, onToggleLocation = {}, onExport = {}, onOpenPrivacy = {}, onOpenGuide = {}, onSelectTheme = {}, onUnregister = {},
+            onBack = {}, onOpenRetention = {}, onOpenPlaces = {}, onToggleLocation = {}, onAllowLocation = {}, onExport = {}, onOpenPrivacy = {}, onOpenGuide = {}, onSelectTheme = {}, onUnregister = {},
         )
     }
 }
