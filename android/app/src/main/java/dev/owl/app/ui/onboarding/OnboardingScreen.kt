@@ -2,12 +2,10 @@ package dev.owl.app.ui.onboarding
 
 import android.Manifest
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -62,14 +60,17 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.owl.app.R
 import dev.owl.app.ui.components.HintCard
+import dev.owl.app.ui.components.LocationPermissionGuide
 import dev.owl.app.ui.components.OwlPermissions
 import dev.owl.app.ui.components.PendantIcon
+import dev.owl.app.ui.components.rememberLocationPermissionFlow
+import dev.owl.app.ui.components.rememberPermissionRequest
+import dev.owl.app.ui.components.startSafely
 import dev.owl.app.ui.theme.OwlTheme
 
 /** Live status of what automatic sync needs (A2, A5). */
@@ -94,47 +95,18 @@ data class PermissionStatus(
     }
 }
 
-private fun Context.startSafely(intent: Intent, fallback: Intent? = null) {
-    try {
-        startActivity(intent)
-    } catch (_: ActivityNotFoundException) {
-        if (fallback != null) {
-            try {
-                startActivity(fallback)
-            } catch (_: ActivityNotFoundException) {
-                // Nothing to open on this phone; the row keeps showing what is missing.
-            }
-        }
-    }
-}
-
 @Composable
 fun OnboardingScreen(viewModel: OnboardingViewModel, onDone: () -> Unit, autoRegister: Boolean = false) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val activity = LocalActivity.current
     val snackbar = remember { SnackbarHostState() }
 
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
     val permissions = remember(refresh) { PermissionStatus.read(context) }
 
-    // Permissions asked at least once; if the system then stops showing its dialog we open app settings instead.
-    var asked by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
-    val onResult: (Any?) -> Unit = { refresh++ }
-    val multiLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions(), onResult)
-    val singleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), onResult)
-
-    fun request(perms: Array<String>) {
-        val blocked = activity != null && perms.any { it in asked } &&
-            perms.none { ActivityCompat.shouldShowRequestPermissionRationale(activity, it) }
-        if (blocked) {
-            context.startSafely(OwlPermissions.appDetailsIntent(context))
-        } else {
-            asked = asked + perms
-            if (perms.size == 1) singleLauncher.launch(perms[0]) else multiLauncher.launch(perms)
-        }
-    }
+    val request = rememberPermissionRequest { refresh++ }
+    val locationFlow = rememberLocationPermissionFlow(onChanged = { refresh++ })
 
     val chooserLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) viewModel.onAssociationResult(result.data)
@@ -172,15 +144,7 @@ fun OnboardingScreen(viewModel: OnboardingViewModel, onDone: () -> Unit, autoReg
                 )
             }
         },
-        onLocation = {
-            // Android 11+: "항상 허용" must be asked separately, after foreground location; the system
-            // answers that request by opening the app's location settings page.
-            if (!permissions.foregroundLocation) {
-                request(OwlPermissions.foregroundLocation)
-            } else {
-                request(arrayOf(OwlPermissions.BACKGROUND_LOCATION))
-            }
-        },
+        onLocation = locationFlow::start,
         onBattery = {
             context.startSafely(
                 OwlPermissions.batteryOptimizationIntent(context),
@@ -190,6 +154,7 @@ fun OnboardingScreen(viewModel: OnboardingViewModel, onDone: () -> Unit, autoReg
         onLater = { viewModel.finish(onDone) },
         onStart = { viewModel.finish(onDone) },
     )
+    LocationPermissionGuide(locationFlow)
 }
 
 @Composable

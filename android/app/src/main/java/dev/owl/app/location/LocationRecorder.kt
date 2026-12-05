@@ -29,8 +29,8 @@ import java.util.concurrent.TimeUnit
  * a network service, which would violate PRD N8 (nothing leaves the phone). Fixes are stored as
  * plain coordinates.
  *
- * Location registrations are lost on reboot, so [start] remembers that recording is on and
- * [BootReceiver] calls [restoreAfterBoot]. The 장소 기록 setting must call [start] / [stop]; the
+ * Location registrations are lost on reboot and app update, so [start] remembers that recording
+ * is on and [BootReceiver] calls [restoreAfterBoot]. The 장소 기록 setting must call [start] / [stop]; the
  * remembered flag then always mirrors that setting.
  */
 class LocationRecorder(context: Context) {

@@ -1,15 +1,24 @@
 package dev.owl.app.ui.components
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.net.toUri
+import dev.owl.app.location.LocationRecorder
 
 /** Permission checks for the onboarding checklist and the location switch. The UI never calls BLE itself. */
 object OwlPermissions {
@@ -29,7 +38,8 @@ object OwlPermissions {
             NotificationManagerCompat.from(context).areNotificationsEnabled()
         }
 
-    fun hasForegroundLocation(context: Context): Boolean = granted(context, Manifest.permission.ACCESS_FINE_LOCATION)
+    /** Precise or approximate: either is enough to record and to ask for "항상 허용" ([LocationRecorder] accepts both). */
+    fun hasForegroundLocation(context: Context): Boolean = foregroundLocation.any { granted(context, it) }
 
     fun hasBackgroundLocation(context: Context): Boolean = granted(context, BACKGROUND_LOCATION)
 
@@ -46,3 +56,50 @@ object OwlPermissions {
     /** The system's 사용 정보 접근 list (A18). This permission has no in-app prompt. */
     fun usageAccessIntent(): Intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
 }
+
+/** Opens [intent], else [fallback]. If neither exists the caller's row keeps showing what is missing. */
+fun Context.startSafely(intent: Intent, fallback: Intent? = null) {
+    try {
+        startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        if (fallback != null) {
+            try {
+                startActivity(fallback)
+            } catch (_: ActivityNotFoundException) {
+                // Nothing to open on this phone.
+            }
+        }
+    }
+}
+
+/**
+ * Returns a function that asks for runtime permissions, then calls [onResult]. Once the system stops
+ * showing its dialog (asked before, no rationale: "don't ask again" or two denials), it opens the
+ * app's settings page instead, so the button never does nothing.
+ *
+ * Asking for [OwlPermissions.BACKGROUND_LOCATION] on Android 11+ opens the app's location permission
+ * page, where "항상 허용" is offered; the in-app dialog never offers it.
+ */
+@Composable
+fun rememberPermissionRequest(onResult: () -> Unit): (Array<String>) -> Unit {
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val multiLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { onResult() }
+    val singleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onResult() }
+    return { perms ->
+        // Kept across app restarts: after one, a blocked permission would otherwise cost a tap that shows nothing.
+        val prefs = context.getSharedPreferences(ASKED_PREFS, Context.MODE_PRIVATE)
+        val asked = prefs.getStringSet(KEY_ASKED, emptySet()).orEmpty()
+        val blocked = activity != null && perms.any { it in asked } &&
+            perms.none { ActivityCompat.shouldShowRequestPermissionRationale(activity, it) }
+        if (blocked) {
+            context.startSafely(OwlPermissions.appDetailsIntent(context))
+        } else {
+            prefs.edit { putStringSet(KEY_ASKED, asked + perms) }
+            if (perms.size == 1) singleLauncher.launch(perms[0]) else multiLauncher.launch(perms)
+        }
+    }
+}
+
+private const val ASKED_PREFS = "permission_requests"
+private const val KEY_ASKED = "asked"
